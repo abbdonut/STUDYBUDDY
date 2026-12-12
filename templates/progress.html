@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Progress Tracking</h1>
+    <p>Real statistics calculated from your tasks, study sessions, and quiz results.</p>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-md-6 col-xl-3">
+    <div class="card stat-card"><div class="card-body">
+      <div class="stat-value">{{ task_type_stats.get('assignment', {}).get('completed', 0) }}/{{ task_type_stats.get('assignment', {}).get('total', 0) }}</div>
+      <div class="stat-label">Assignments completed</div>
+    </div></div>
+  </div>
+  <div class="col-md-6 col-xl-3">
+    <div class="card stat-card"><div class="card-body">
+      <div class="stat-value">{{ task_type_stats.get('quiz', {}).get('completed', 0) }}/{{ task_type_stats.get('quiz', {}).get('total', 0) }}</div>
+      <div class="stat-label">Quizzes completed</div>
+    </div></div>
+  </div>
+  <div class="col-md-6 col-xl-3">
+    <div class="card stat-card"><div class="card-body">
+      <div class="stat-value">{{ session_stats.completed_sessions }}/{{ session_stats.total_sessions }}</div>
+      <div class="stat-label">Study sessions completed</div>
+    </div></div>
+  </div>
+  <div class="col-md-6 col-xl-3">
+    <div class="card stat-card"><div class="card-body">
+      <div class="stat-value">{{ session_stats.completed_minutes or 0 }}m</div>
+      <div class="stat-label">Total study minutes</div>
+    </div></div>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  <div class="col-lg-7">
+    <div class="card h-100">
+      <div class="card-header">Task completion by type</div>
+      <div class="card-body">
+        {% for task_type in ['assignment', 'quiz', 'midterm', 'final'] %}
+          {% set stats = task_type_stats.get(task_type, {'completed': 0, 'total': 0}) %}
+          {% set percent = ((stats.completed / stats.total * 100)|round)|int if stats.total else 0 %}
+          <div class="mb-4">
+            <div class="d-flex justify-content-between mb-2">
+              <span class="fw-bold">{{ task_type|title }}s</span>
+              <span class="text-secondary">{{ stats.completed }}/{{ stats.total }} · {{ percent }}%</span>
+            </div>
+            <div class="progress"><div class="progress-bar" style="width: {{ percent }}%"></div></div>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card h-100">
+      <div class="card-header">Quiz performance</div>
+      <div class="card-body">
+        <div class="row text-center mb-4">
+          <div class="col"><div class="stat-value">{{ quiz_stats.attempts or 0 }}</div><div class="stat-label">Attempts</div></div>
+          <div class="col"><div class="stat-value">{{ ((quiz_stats.average_score or 0)|round(1)) }}%</div><div class="stat-label">Average</div></div>
+          <div class="col"><div class="stat-value">{{ ((quiz_stats.best_score or 0)|round(1)) }}%</div><div class="stat-label">Best</div></div>
+        </div>
+        {% if quiz_stats.total_questions %}
+          <div class="text-secondary small">{{ quiz_stats.correct_answers or 0 }} correct answers out of {{ quiz_stats.total_questions }} questions attempted.</div>
+        {% else %}
+          <div class="empty-state"><i class="bi bi-patch-question"></i>Generate a quiz to start tracking performance.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-lg-6">
+    <div class="card">
+      <div class="card-header">Upcoming exams</div>
+      <div class="card-body">
+        {% if upcoming_exams %}
+          {% for exam in upcoming_exams %}
+            <div class="list-row">
+              <div>
+                <div class="fw-bold">{{ exam.title }}</div>
+                <div class="text-secondary small">{{ exam.subject_name }} · Due {{ exam.due_date }}</div>
+              </div>
+              <span class="badge {{ 'badge-red' if exam.days_left <= 7 else 'badge-amber' }}">{{ exam.days_left }} days</span>
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="empty-state"><i class="bi bi-award"></i>No upcoming midterms or finals.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card">
+      <div class="card-header">Recent quiz results</div>
+      <div class="card-body p-0">
+        {% if recent_quizzes %}
+          <div class="table-responsive">
+            <table class="table table-dark-custom align-middle mb-0">
+              <thead><tr><th>Quiz</th><th>Document</th><th>Score</th></tr></thead>
+              <tbody>
+                {% for quiz in recent_quizzes %}
+                  <tr>
+                    <td><a href="{{ url_for('quiz_attempt', attempt_id=quiz.id) }}" class="fw-bold text-decoration-none">{{ quiz.title }}</a></td>
+                    <td>{{ quiz.original_filename }}</td>
+                    <td><span class="badge {{ 'badge-green' if quiz.score_percentage >= 70 else 'badge-amber' if quiz.score_percentage >= 50 else 'badge-red' }}">{{ quiz.score_percentage }}%</span></td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <div class="empty-state m-3"><i class="bi bi-graph-up-arrow"></i>No completed quizzes yet.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>AI Tutor</h1>
+    <p>Ask academic questions, request explanations, summaries, and revision strategies.</p>
+  </div>
+  <form method="post" action="{{ url_for('clear_chat') }}" data-confirm="Clear the current conversation?">
+    <button class="btn btn-outline-light"><i class="bi bi-arrow-counterclockwise"></i> New chat</button>
+  </form>
+</div>
+
+<div class="card">
+  <div class="card-body chat-shell">
+    <div class="d-flex justify-content-between align-items-center pb-2">
+      <div class="text-secondary small"><i class="bi bi-robot"></i> Powered by Groq · context is kept for this conversation</div>
+      <span class="badge badge-blue">Academic assistant</span>
+    </div>
+
+    <div class="chat-messages" id="chatMessages">
+      {% for message in messages %}
+        <div class="message {{ message.role }}">
+          <span class="message-role">{{ 'You' if message.role == 'user' else 'StudyBuddy' }}</span>
+          {{ message.content }}
+        </div>
+      {% else %}
+        <div class="message assistant">
+          <span class="message-role">StudyBuddy</span>
+          Hello! I can help you understand concepts, summarise topics, prepare for exams, and plan revision. What would you like to study today?
+        </div>
+      {% endfor %}
+    </div>
+
+    <form class="chat-input-row" id="chatForm">
+      <input class="form-control" id="chatInput" type="text" maxlength="4000" autocomplete="off" placeholder="Ask StudyBuddy..." required>
+      <button class="btn btn-primary" type="submit" id="chatSend"><i class="bi bi-send"></i> Send</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const chatMessages = document.getElementById('chatMessages');
+  const chatForm = document.getElementById('chatForm');
+  const chatInput = document.getElementById('chatInput');
+  const chatSend = document.getElementById('chatSend');
+
+  function scrollToBottom() {
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+  }
+
+  function addMessage(role, content) {
+    const wrapper = document.createElement('div');
+    wrapper.className = `message ${role}`;
+    const label = document.createElement('span');
+    label.className = 'message-role';
+    label.textContent = role === 'user' ? 'You' : 'StudyBuddy';
+    wrapper.appendChild(label);
+    wrapper.appendChild(document.createTextNode(content));
+    chatMessages.appendChild(wrapper);
+    scrollToBottom();
+    return wrapper;
+  }
+
+  scrollToBottom();
+
+  chatForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const message = chatInput.value.trim();
+    if (!message) return;
+
+    addMessage('user', message);
+    chatInput.value = '';
+    chatInput.disabled = true;
+    chatSend.disabled = true;
+
+    const loading = document.createElement('div');
+    loading.className = 'message assistant typing-dots';
+    loading.innerHTML = '<span></span><span></span><span></span>';
+    chatMessages.appendChild(loading);
+    scrollToBottom();
+
+    try {
+      const response = await fetch('{{ url_for("chatbot_message") }}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message })
+      });
+      const data = await response.json();
+      loading.remove();
+      if (!response.ok) {
+        addMessage('assistant', data.error || 'The AI service is unavailable right now.');
+      } else {
+        addMessage('assistant', data.reply);
+      }
+    } catch (error) {
+      loading.remove();
+      addMessage('assistant', 'Network error. Please check your connection and try again.');
+    } finally {
+      chatInput.disabled = false;
+      chatSend.disabled = false;
+      chatInput.focus();
+    }
+  });
+</script>
+{% endblock %}

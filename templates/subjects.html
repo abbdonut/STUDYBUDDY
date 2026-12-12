@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Subjects</h1>
+    <p>Manage the university courses StudyBuddy uses for planning and quizzes.</p>
+  </div>
+  <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#subjectModal"><i class="bi bi-plus-lg"></i> Add subject</button>
+</div>
+
+<div class="row g-3">
+  {% for subject in subjects %}
+    <div class="col-md-6 col-xl-4">
+      <div class="card h-100">
+        <div class="card-body">
+          <div class="d-flex justify-content-between align-items-start gap-3">
+            <div>
+              <div class="d-flex align-items-center gap-2">
+                <span class="rounded-circle" style="width:14px;height:14px;background:{{ subject.color }};display:inline-block"></span>
+                <h5 class="mb-0">{{ subject.name }}</h5>
+              </div>
+              {% if subject.code %}<div class="text-secondary small mt-1">{{ subject.code }}</div>{% endif %}
+            </div>
+            <span class="badge badge-blue">{{ subject.task_count }} tasks</span>
+          </div>
+          <div class="text-secondary small mt-3">{{ subject.class_count }} weekly class{{ 'es' if subject.class_count != 1 }}</div>
+          <div class="d-flex gap-2 mt-4">
+            <button class="btn btn-sm btn-outline-light"
+                    data-bs-toggle="modal" data-bs-target="#subjectModal"
+                    data-id="{{ subject.id }}" data-name="{{ subject.name }}" data-code="{{ subject.code }}" data-color="{{ subject.color }}">
+              <i class="bi bi-pencil"></i> Edit
+            </button>
+            <form method="post" action="{{ url_for('delete_subject', subject_id=subject.id) }}" data-confirm="Delete this subject? Related tasks will remain but lose the subject link.">
+              <button class="btn btn-sm btn-outline-danger"><i class="bi bi-trash"></i> Delete</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  {% else %}
+    <div class="col-12">
+      <div class="empty-state">
+        <i class="bi bi-journal-bookmark"></i>
+        <h5>No subjects yet</h5>
+        <p class="mb-3">Add your first university subject to unlock timetable, tasks, and AI planning.</p>
+        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#subjectModal">Add subject</button>
+      </div>
+    </div>
+  {% endfor %}
+</div>
+
+<div class="modal fade" id="subjectModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <form class="modal-content" id="subjectForm" method="post" action="{{ url_for('add_subject') }}">
+      <div class="modal-header border-0">
+        <h5 class="modal-title" id="subjectModalTitle">Add subject</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label">Subject name</label>
+          <input class="form-control" name="name" required maxlength="120" placeholder="e.g. Database Systems">
+        </div>
+        <div class="row g-3">
+          <div class="col-6">
+            <label class="form-label">Course code</label>
+            <input class="form-control" name="code" maxlength="30" placeholder="ICT 301">
+          </div>
+          <div class="col-6">
+            <label class="form-label">Colour</label>
+            <select class="form-select" name="color">
+              <option value="#4f8cff">Blue</option>
+              <option value="#7c5cff">Purple</option>
+              <option value="#35c48d">Green</option>
+              <option value="#f4b740">Amber</option>
+              <option value="#ef6461">Red</option>
+              <option value="#42c6d9">Cyan</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer border-0">
+        <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save subject</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const subjectModal = document.getElementById('subjectModal');
+  const subjectForm = document.getElementById('subjectForm');
+  const subjectModalTitle = document.getElementById('subjectModalTitle');
+  subjectModal.addEventListener('show.bs.modal', (event) => {
+    const button = event.relatedTarget;
+    const isEdit = button && button.dataset.id;
+    subjectForm.action = isEdit ? `/subjects/${button.dataset.id}/edit` : '{{ url_for("add_subject") }}';
+    subjectModalTitle.textContent = isEdit ? 'Edit subject' : 'Add subject';
+    subjectForm.name.value = isEdit ? button.dataset.name : '';
+    subjectForm.code.value = isEdit ? button.dataset.code : '';
+    subjectForm.color.value = isEdit ? button.dataset.color : '#4f8cff';
+  });
+</script>
+{% endblock %}

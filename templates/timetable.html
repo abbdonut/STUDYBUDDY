@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>University Timetable</h1>
+    <p>StudyBuddy uses these class times to avoid scheduling revision during lectures.</p>
+  </div>
+  <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#timetableModal"><i class="bi bi-plus-lg"></i> Add class</button>
+</div>
+
+<div class="card">
+  <div class="card-body">
+    <div class="week-grid">
+      {% for day in week %}
+        <div class="day-column {{ 'today' if loop.index0 == now_weekday }}">
+          <div class="day-head">{{ day.name }}<small>{{ loop.index }}</small></div>
+          {% for entry in day.entries %}
+            <div class="entry-card">
+              <div class="entry-time">{{ entry.start_time }}–{{ entry.end_time }}</div>
+              <div class="entry-title">{{ entry.subject_name }}</div>
+              {% if entry.location %}<div class="entry-meta"><i class="bi bi-geo-alt"></i> {{ entry.location }}</div>{% endif %}
+              <div class="d-flex gap-2 mt-3">
+                <button class="btn btn-sm btn-outline-light py-1"
+                        data-bs-toggle="modal" data-bs-target="#timetableModal"
+                        data-id="{{ entry.id }}" data-subject-id="{{ entry.subject_id }}" data-day="{{ entry.day_of_week }}"
+                        data-start="{{ entry.start_time }}" data-end="{{ entry.end_time }}" data-location="{{ entry.location }}">
+                  <i class="bi bi-pencil"></i>
+                </button>
+                <form method="post" action="{{ url_for('delete_timetable_entry', entry_id=entry.id) }}" data-confirm="Delete this timetable entry?">
+                  <button class="btn btn-sm btn-outline-danger py-1"><i class="bi bi-trash"></i></button>
+                </form>
+              </div>
+            </div>
+          {% else %}
+            <div class="entry-card text-secondary small">No classes</div>
+          {% endfor %}
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+
+{% if not subjects %}
+  <div class="alert alert-warning mt-3">Add at least one subject before creating timetable entries.</div>
+{% endif %}
+
+<div class="modal fade" id="timetableModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <form class="modal-content" id="timetableForm" method="post" action="{{ url_for('add_timetable_entry') }}">
+      <div class="modal-header border-0">
+        <h5 class="modal-title" id="timetableModalTitle">Add class</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label">Subject</label>
+          <select class="form-select" name="subject_id" required>
+            <option value="">Choose subject</option>
+            {% for subject in subjects %}<option value="{{ subject.id }}">{{ subject.name }}{% if subject.code %} ({{ subject.code }}){% endif %}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="row g-3">
+          <div class="col-6">
+            <label class="form-label">Day</label>
+            <select class="form-select" name="day_of_week" required>
+              {% for index in range(7) %}<option value="{{ index }}">{{ ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][index] }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-6">
+            <label class="form-label">Location</label>
+            <input class="form-control" name="location" maxlength="120" placeholder="Room 204">
+          </div>
+          <div class="col-6">
+            <label class="form-label">Start time</label>
+            <input class="form-control" type="time" name="start_time" required>
+          </div>
+          <div class="col-6">
+            <label class="form-label">End time</label>
+            <input class="form-control" type="time" name="end_time" required>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer border-0">
+        <button type="button" class="btn btn-outline-light" data-bs-dismiss="modal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save class</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const timetableModal = document.getElementById('timetableModal');
+  const timetableForm = document.getElementById('timetableForm');
+  const timetableModalTitle = document.getElementById('timetableModalTitle');
+  timetableModal.addEventListener('show.bs.modal', (event) => {
+    const button = event.relatedTarget;
+    const isEdit = button && button.dataset.id;
+    timetableForm.action = isEdit ? `/timetable/${button.dataset.id}/edit` : '{{ url_for("add_timetable_entry") }}';
+    timetableModalTitle.textContent = isEdit ? 'Edit class' : 'Add class';
+    timetableForm.subject_id.value = isEdit ? button.dataset.subjectId : '';
+    timetableForm.day_of_week.value = isEdit ? button.dataset.day : '0';
+    timetableForm.start_time.value = isEdit ? button.dataset.start : '';
+    timetableForm.end_time.value = isEdit ? button.dataset.end : '';
+    timetableForm.location.value = isEdit ? button.dataset.location : '';
+  });
+</script>
+{% endblock %}

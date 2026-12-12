@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ attempt.title }}</h1>
+    <p>{{ attempt.original_filename }} · {{ attempt.total_questions }} questions · {% if attempt.status == 'completed' %}Completed {{ attempt.completed_at }}{% else %}Not submitted yet{% endif %}</p>
+  </div>
+  <a class="btn btn-outline-light" href="{{ url_for('quiz_page') }}"><i class="bi bi-arrow-left"></i> Back to quizzes</a>
+</div>
+
+{% if attempt.status == 'in_progress' %}
+  <form method="post" action="{{ url_for('submit_quiz', attempt_id=attempt.id) }}" id="quizForm">
+    <div id="quizQuestions">
+      {% for question in questions %}
+        <div class="quiz-question" data-index="{{ loop.index0 }}" {% if not loop.first %}style="display:none"{% endif %}>
+          <div class="card">
+            <div class="card-body">
+              <div class="d-flex justify-content-between align-items-center mb-3">
+                <span class="badge badge-blue">Question {{ loop.index }} of {{ questions|length }}</span>
+                <span class="text-secondary small">{{ attempt.title }}</span>
+              </div>
+              <h4 class="mb-4">{{ question.question_text }}</h4>
+              <div class="d-grid gap-2">
+                {% for option in question.options %}
+                  <label class="quiz-option" data-question="{{ question.id }}">
+                    <input type="radio" name="answer_{{ question.id }}" value="{{ loop.index0 }}">
+                    <span><strong>{{ ['A','B','C','D'][loop.index0] }}.</strong> {{ option }}</span>
+                  </label>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+
+    <div class="d-flex justify-content-between align-items-center mt-3">
+      <button type="button" class="btn btn-outline-light" id="prevQuestion" disabled><i class="bi bi-chevron-left"></i> Previous</button>
+      <div class="text-secondary" id="questionPosition">1 / {{ questions|length }}</div>
+      <div class="d-flex gap-2">
+        <button type="button" class="btn btn-outline-light" id="nextQuestion">Next <i class="bi bi-chevron-right"></i></button>
+        <button type="submit" class="btn btn-primary" id="submitQuiz"><i class="bi bi-check2-circle"></i> Submit quiz</button>
+      </div>
+    </div>
+  </form>
+{% else %}
+  <div class="card result-hero mb-4">
+    <div class="text-secondary text-uppercase fw-bold small">Your score</div>
+    <div class="result-score {{ 'text-success' if attempt.score_percentage >= 70 else 'text-warning' if attempt.score_percentage >= 50 else 'text-danger' }}">{{ attempt.score_percentage }}%</div>
+    <div class="fs-5 fw-bold">{{ attempt.correct_count }} / {{ attempt.total_questions }} correct</div>
+    <p class="text-secondary mt-3 mb-0">
+      {% if attempt.score_percentage >= 90 %}Excellent work — you clearly understand this material.
+      {% elif attempt.score_percentage >= 70 %}Good job — review the missed questions and you will be ready.
+      {% elif attempt.score_percentage >= 50 %}Decent attempt — revisit the explanations below and try the PDF again.
+      {% else %}Keep practising — read the document again and focus on the topics you missed.{% endif %}
+    </p>
+  </div>
+
+  <div class="d-grid gap-3">
+    {% for question in questions %}
+      {% set selected = user_answers.get(question.id) %}
+      <div class="card">
+        <div class="card-body">
+          <div class="d-flex justify-content-between gap-3 mb-3">
+            <h5 class="mb-0">{{ loop.index }}. {{ question.question_text }}</h5>
+            {% if selected == question.correct_answer %}<span class="badge badge-green">Correct</span>
+            {% else %}<span class="badge badge-red">Incorrect</span>{% endif %}
+          </div>
+          <div class="d-grid gap-2">
+            {% for option in question.options %}
+              {% set is_correct = loop.index0 == question.correct_answer %}
+              {% set is_selected = loop.index0 == selected %}
+              <div class="quiz-option {{ 'correct' if is_correct else 'incorrect' if is_selected }}">
+                <input type="radio" disabled {% if is_selected %}checked{% endif %}>
+                <span>
+                  <strong>{{ ['A','B','C','D'][loop.index0] }}.</strong> {{ option }}
+                  {% if is_correct %}<span class="badge badge-green ms-2">Correct answer</span>{% endif %}
+                  {% if is_selected and not is_correct %}<span class="badge badge-red ms-2">Your answer</span>{% endif %}
+                </span>
+              </div>
+            {% endfor %}
+          </div>
+          {% if question.explanation %}
+            <div class="alert alert-secondary mt-3 mb-0"><strong>Explanation:</strong> {{ question.explanation }}</div>
+          {% endif %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if attempt.status == 'in_progress' %}
+<script>
+  const questions = Array.from(document.querySelectorAll('.quiz-question'));
+  const prevButton = document.getElementById('prevQuestion');
+  const nextButton = document.getElementById('nextQuestion');
+  const positionLabel = document.getElementById('questionPosition');
+  const submitButton = document.getElementById('submitQuiz');
+  let current = 0;
+
+  function showQuestion(index) {
+    current = Math.max(0, Math.min(index, questions.length - 1));
+    questions.forEach((question, questionIndex) => {
+      question.style.display = questionIndex === current ? 'block' : 'none';
+    });
+    prevButton.disabled = current === 0;
+    nextButton.style.display = current === questions.length - 1 ? 'none' : 'inline-block';
+    submitButton.style.display = current === questions.length - 1 ? 'inline-block' : 'none';
+    positionLabel.textContent = `${current + 1} / ${questions.length}`;
+  }
+
+  prevButton.addEventListener('click', () => showQuestion(current - 1));
+  nextButton.addEventListener('click', () => showQuestion(current + 1));
+  document.getElementById('quizForm').addEventListener('submit', (event) => {
+    const answered = document.querySelectorAll('input[type="radio"]:checked').length;
+    if (answered < questions.length) {
+      const proceed = window.confirm(`You answered ${answered} of ${questions.length} questions. Submit anyway?`);
+      if (!proceed) event.preventDefault();
+    }
+  });
+  showQuestion(0);
+</script>
+{% endif %}
+{% endblock %}
