@@ -500,7 +500,7 @@ def create_app():
                 db.commit()
             finally:
                 db.close()
-        except sqlite3.Error:
+        except Exception:
             current_app.logger.exception("Failed to save generated study plan")
             flash("The schedule was generated but could not be saved. Please try again.", "danger")
             return redirect(url_for("planner_page"))
