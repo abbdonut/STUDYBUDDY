@@ -86,3 +86,14 @@ This document records what was actually tested during development. It does not c
 ## Recommended manual checklist
 
 See `TESTING_CHECKLIST.md` for the final pre-demo checklist covering UI flows, responsive behaviour, and real Groq usage.
+
+## Multi-user auth tests (verified locally)
+
+- `/health` returns `{"status":"ok"}`.
+- Unauthenticated `/` redirects to `/login?next=/`; `/login` and `/signup` return 200.
+- Admin login (`admin`/`change-me`) succeeds; signup of a second user succeeds.
+- Data isolation verified: user A sees only their subjects; user B sees only theirs.
+- Subject creation, dashboard, subjects, timetable, tasks (`/tasks`), planner, chatbot, quiz, progress pages all return 200 when authenticated.
+- Chatbot `/chatbot/message` returned a real Groq reply; `/api/ai/status` reported `ok: true`.
+- Note: the tasks page URL is `/tasks` (feature is "Assignments" in docs).
+- PostgreSQL path implemented but not tested against a live Postgres server.

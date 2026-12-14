@@ -169,3 +169,8 @@ The PDF is probably scanned/image-only or encrypted. Use a text-based PDF or OCR
 ### Quiz request too large
 
 Use fewer questions or a shorter PDF. StudyBuddy samples long documents, but very large requests can still hit Groq rate limits.
+
+## Accounts and database options (added for deployment)
+
+- The app now requires login. On first startup an admin account is created: username `admin`, password `change-me`. Log in at `/login` and create additional accounts via `/signup`.
+- Optional PostgreSQL: set `DATABASE_URL=postgresql://user:password@host:5432/dbname` in `.env` to use Postgres instead of SQLite. The schema is applied automatically on first boot.

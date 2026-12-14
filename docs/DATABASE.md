@@ -312,3 +312,7 @@ Stores chatbot conversation history.
 - Planner fetches all subjects/tasks/timetable/manual sessions before generating.
 - Quiz pages join `quiz_attempts` to `pdf_documents` for filenames.
 - Progress queries use `SUM`, `COUNT`, `AVG`, and `MAX` over stored records.
+
+## Multi-user update
+
+A `users` table was added. Every data table now has a `user_id` column referencing `users(id)` with `ON DELETE CASCADE`. All application queries are scoped to the logged-in user. `preferences` is now per-user (primary key `user_id`) instead of a singleton row. The same schema is available for PostgreSQL in `database/schema_postgres.sql`, selected automatically when `DATABASE_URL` is set.

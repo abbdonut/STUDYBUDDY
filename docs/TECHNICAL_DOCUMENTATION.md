@@ -164,3 +164,7 @@ The same configured client/model is used for chatbot, planner, and quiz generati
 - Uploaded file contents are never executed.
 - Error responses avoid exposing stack traces or API keys.
 - This is a local single-user app; it does not implement authentication or multi-tenancy.
+
+## Authentication and multi-tenancy
+
+StudyBuddy now has session-based authentication. `users` stores usernames and salted SHA-256 password hashes. `before_request` guards all non-public routes; `g.user_id` scopes every query. Login/signup/logout are at `/login`, `/signup`, `/logout`. Sessions use secure cookies when `SESSION_COOKIE_SECURE` is enabled (automatic on Render). The database layer supports both SQLite (default) and PostgreSQL via `DATABASE_URL`, translating `?` placeholders to `%s` for psycopg.

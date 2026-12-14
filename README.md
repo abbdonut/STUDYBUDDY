@@ -138,10 +138,14 @@ SECRET_KEY=change-this-to-a-long-random-string
 GROQ_API_KEY=your-groq-api-key
 GROQ_MODEL=openai/gpt-oss-120b
 MAX_UPLOAD_MB=10
+# Optional: use PostgreSQL instead of SQLite
+# DATABASE_URL=postgresql://user:password@host:5432/dbname
 ```
 
 - `GROQ_API_KEY` is required for the AI tutor, AI quiz generation, and Groq-assisted planner allocation.
 - `GROQ_MODEL` is configurable. The default `openai/gpt-oss-120b` supports JSON mode and a large context window.
+- `SECRET_KEY` signs session cookies; set a long random value in production.
+- `DATABASE_URL` is optional. Without it the app uses SQLite at `database/studybuddy.db`. With it (e.g. Render Postgres) the app uses PostgreSQL automatically.
 - The planner still works through a deterministic local fallback if Groq is unavailable or returns unusable data.
 - Never commit `.env`. It is ignored by `.gitignore`.
 
@@ -159,7 +163,14 @@ Then open:
 http://127.0.0.1:5000
 ```
 
-The SQLite database is created automatically at `database/studybuddy.db` on first startup.
+The database is created automatically on first startup — SQLite at `database/studybuddy.db` locally, or PostgreSQL when `DATABASE_URL` is set.
+
+On first startup an **admin** account is created:
+
+- Username: `admin`
+- Password: `change-me`
+
+Log in at `http://127.0.0.1:5000/login`. Everyone must sign up or log in before using the app; each account's data is private.
 
 ## Groq API key setup
 
@@ -185,6 +196,7 @@ See [`docs/USER_GUIDE.md`](docs/USER_GUIDE.md) for detailed instructions.
 
 Short version:
 
+0. Log in or create an account.
 1. Add subjects.
 2. Add weekly classes.
 3. Add tasks/exams.
@@ -203,6 +215,7 @@ Short version:
 | [`docs/DATABASE.md`](docs/DATABASE.md) | SQLite schema and relationships |
 | [`docs/TESTING.md`](docs/TESTING.md) | Verified tests, limitations, and edge cases |
 | [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) | Development and pull-request guide |
+| [`DEPLOYMENT.md`](DEPLOYMENT.md) | Step-by-step Render deployment guide |
 | [`PROJECT_REPORT.md`](PROJECT_REPORT.md) | Formal ICT project report |
 
 ## AI planner behaviour
@@ -231,11 +244,11 @@ The planner is constraint-aware rather than generic:
 - SQL queries use parameterised statements.
 - Uploaded files are restricted to PDFs and stored with generated filenames.
 - Server errors are logged but users see generic error pages.
-- This is a local single-student app without multi-user authentication.
+- Multi-user authentication is implemented: passwords are salted SHA-256 hashes, sessions use secure cookies on HTTPS, and every query is scoped to the logged-in user's `user_id`.
+- SQLite locally, PostgreSQL via `DATABASE_URL` for deployed environments.
 
 ## Future improvements
 
-- Multi-user accounts and authentication.
 - OCR support for scanned PDFs.
 - Calendar export for generated study sessions.
 - Notifications/reminders for approaching deadlines.

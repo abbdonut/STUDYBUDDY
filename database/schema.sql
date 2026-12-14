@@ -1,16 +1,26 @@
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS subjects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     code TEXT NOT NULL DEFAULT '',
     color TEXT NOT NULL DEFAULT '#4f8cff',
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE(name, code)
+    UNIQUE(user_id, name, code)
 );
 
 CREATE TABLE IF NOT EXISTS timetable_entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     subject_id INTEGER NOT NULL,
     day_of_week INTEGER NOT NULL CHECK (day_of_week BETWEEN 0 AND 6),
     start_time TEXT NOT NULL,
@@ -23,6 +33,7 @@ CREATE TABLE IF NOT EXISTS timetable_entries (
 
 CREATE TABLE IF NOT EXISTS academic_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     title TEXT NOT NULL,
     subject_id INTEGER,
     task_type TEXT NOT NULL CHECK (task_type IN ('assignment', 'quiz', 'midterm', 'final')),
@@ -36,6 +47,7 @@ CREATE TABLE IF NOT EXISTS academic_tasks (
 
 CREATE TABLE IF NOT EXISTS schedules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     generated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     method TEXT NOT NULL,
     summary TEXT NOT NULL DEFAULT ''
@@ -43,6 +55,7 @@ CREATE TABLE IF NOT EXISTS schedules (
 
 CREATE TABLE IF NOT EXISTS study_sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     schedule_id INTEGER,
     subject_id INTEGER,
     title TEXT NOT NULL,
@@ -60,7 +73,7 @@ CREATE TABLE IF NOT EXISTS study_sessions (
 );
 
 CREATE TABLE IF NOT EXISTS preferences (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     student_name TEXT NOT NULL DEFAULT 'Student',
     study_hours_per_day REAL NOT NULL DEFAULT 2.0,
     preferred_days TEXT NOT NULL DEFAULT '0,1,2,3,4',
@@ -72,6 +85,7 @@ CREATE TABLE IF NOT EXISTS preferences (
 
 CREATE TABLE IF NOT EXISTS pdf_documents (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     original_filename TEXT NOT NULL,
     stored_filename TEXT NOT NULL UNIQUE,
     file_size INTEGER NOT NULL,
@@ -82,6 +96,7 @@ CREATE TABLE IF NOT EXISTS pdf_documents (
 
 CREATE TABLE IF NOT EXISTS quiz_attempts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     pdf_id INTEGER NOT NULL,
     title TEXT NOT NULL,
     total_questions INTEGER NOT NULL,
@@ -109,11 +124,8 @@ CREATE TABLE IF NOT EXISTS quiz_questions (
 
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-
-CREATE INDEX IF NOT EXISTS idx_tasks_due_date ON academic_tasks(due_date, is_completed);
-CREATE INDEX IF NOT EXISTS idx_sessions_date ON study_sessions(session_date, status);
-CREATE INDEX IF NOT EXISTS idx_quiz_attempts_pdf ON quiz_attempts(pdf_id);

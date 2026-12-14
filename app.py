@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -12,9 +13,11 @@ from flask import (
     redirect,
     render_template,
     request,
+    session,
     url_for,
 )
 from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from config import Config
 from database.db import execute_db, get_db, init_db, query_db
@@ -24,6 +27,8 @@ DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
 TASK_TYPES = {"assignment", "quiz", "midterm", "final"}
 PRIORITIES = {"low", "medium", "high"}
 SESSION_STATUSES = {"planned", "completed", "skipped"}
+PUBLIC_ENDPOINTS = {"static", "login", "login_page", "signup", "signup_page", "health"}
+USERNAME_RE = re.compile(r"^[a-z0-9_]{3,30}$")
 
 
 def create_app():
@@ -33,6 +38,17 @@ def create_app():
 
     with app.app_context():
         init_db()
+
+    @app.before_request
+    def require_auth():
+        if request.endpoint in PUBLIC_ENDPOINTS or request.endpoint is None:
+            return None
+        if session.get("user_id"):
+            return None
+        wants_json = request.path.startswith("/api/") or request.endpoint == "chatbot_message"
+        if wants_json or request.accept_mimetypes.best == "application/json":
+            return jsonify({"error": "Authentication required."}), 401
+        return redirect(url_for("login", next=request.path))
 
     @app.errorhandler(404)
     def not_found(_error):
@@ -48,24 +64,100 @@ def create_app():
         current_app.logger.exception("Unhandled application error")
         return render_template("error.html", title="Something went wrong", message="StudyBuddy hit an unexpected error. Please try again."), 500
 
+    # ------------------------------- Auth ---------------------------------
+
+    @app.get("/health")
+    def health():
+        try:
+            query_db("SELECT 1", one=True)
+            return jsonify({"status": "ok"})
+        except Exception:
+            current_app.logger.exception("Health check database failure")
+            return jsonify({"status": "error"}), 500
+
+    @app.get("/signup")
+    def signup_page():
+        if session.get("user_id"):
+            return redirect(url_for("dashboard"))
+        return render_template("signup.html", title="Create account")
+
+    @app.post("/signup")
+    def signup():
+        username = clean_text(request.form.get("username"), 30).lower()
+        password = request.form.get("password", "")
+        display_name = clean_text(request.form.get("display_name"), 80)
+
+        if not USERNAME_RE.match(username):
+            flash("Username must be 3-30 characters: lowercase letters, numbers, or underscores.", "danger")
+            return redirect(url_for("signup_page"))
+        if len(password) < 8:
+            flash("Password must be at least 8 characters.", "danger")
+            return redirect(url_for("signup_page"))
+        if query_db("SELECT id FROM users WHERE username = ?", (username,), one=True):
+            flash("That username is already taken.", "warning")
+            return redirect(url_for("signup_page"))
+
+        user_id = execute_db(
+            "INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)",
+            (username, display_name or username, generate_password_hash(password)),
+            returning=True,
+        )
+        session.clear()
+        session["user_id"] = user_id
+        session["username"] = username
+        session["display_name"] = display_name or username
+        session.permanent = True
+        flash("Account created. Welcome to StudyBuddy!", "success")
+        return redirect(url_for("dashboard"))
+
+    @app.get("/login")
+    def login_page():
+        if session.get("user_id"):
+            return redirect(url_for("dashboard"))
+        return render_template("login.html", title="Log in")
+
+    @app.post("/login")
+    def login():
+        username = clean_text(request.form.get("username"), 30).lower()
+        password = request.form.get("password", "")
+        user = query_db("SELECT * FROM users WHERE username = ?", (username,), one=True)
+        if not user or not check_password_hash(user["password_hash"], password):
+            flash("Invalid username or password.", "danger")
+            return redirect(url_for("login_page"))
+
+        session.clear()
+        session["user_id"] = user["id"]
+        session["username"] = user["username"]
+        session["display_name"] = user["display_name"] or user["username"]
+        session.permanent = True
+        next_url = _safe_next(request.form.get("next") or request.args.get("next"))
+        return redirect(next_url)
+
+    @app.post("/logout")
+    def logout():
+        session.clear()
+        flash("You have been logged out.", "success")
+        return redirect(url_for("login_page"))
+
     # ------------------------------- Dashboard -------------------------------
 
     @app.get("/")
     def dashboard():
+        uid = current_user_id()
         today = date.today().isoformat()
-        preferences = get_preferences()
+        preferences = get_preferences(uid)
 
         stats = {
-            "subjects": scalar("SELECT COUNT(*) FROM subjects"),
-            "pending_tasks": scalar("SELECT COUNT(*) FROM academic_tasks WHERE is_completed = 0"),
-            "completed_tasks": scalar("SELECT COUNT(*) FROM academic_tasks WHERE is_completed = 1"),
+            "subjects": scalar("SELECT COUNT(*) FROM subjects WHERE user_id = ?", (uid,)),
+            "pending_tasks": scalar("SELECT COUNT(*) FROM academic_tasks WHERE user_id = ? AND is_completed = 0", (uid,)),
+            "completed_tasks": scalar("SELECT COUNT(*) FROM academic_tasks WHERE user_id = ? AND is_completed = 1", (uid,)),
             "upcoming_exams": scalar(
-                "SELECT COUNT(*) FROM academic_tasks WHERE is_completed = 0 AND task_type IN ('midterm', 'final') AND due_date >= ?",
-                (today,),
+                "SELECT COUNT(*) FROM academic_tasks WHERE user_id = ? AND is_completed = 0 AND task_type IN ('midterm', 'final') AND due_date >= ?",
+                (uid, today),
             ),
-            "completed_sessions": scalar("SELECT COUNT(*) FROM study_sessions WHERE status = 'completed'"),
-            "planned_sessions": scalar("SELECT COUNT(*) FROM study_sessions WHERE status = 'planned' AND session_date >= ?", (today,)),
-            "quiz_attempts": scalar("SELECT COUNT(*) FROM quiz_attempts WHERE status = 'completed'"),
+            "completed_sessions": scalar("SELECT COUNT(*) FROM study_sessions WHERE user_id = ? AND status = 'completed'", (uid,)),
+            "planned_sessions": scalar("SELECT COUNT(*) FROM study_sessions WHERE user_id = ? AND status = 'planned' AND session_date >= ?", (uid, today)),
+            "quiz_attempts": scalar("SELECT COUNT(*) FROM quiz_attempts WHERE user_id = ? AND status = 'completed'", (uid,)),
         }
         stats["total_tasks"] = stats["pending_tasks"] + stats["completed_tasks"]
         stats["task_completion_rate"] = round(stats["completed_tasks"] / stats["total_tasks"] * 100) if stats["total_tasks"] else 0
@@ -74,7 +166,8 @@ def create_app():
         )
 
         quiz_row = query_db(
-            "SELECT COUNT(*) AS attempts, AVG(score_percentage) AS average_score, MAX(score_percentage) AS best_score FROM quiz_attempts WHERE status = 'completed'",
+            "SELECT COUNT(*) AS attempts, AVG(score_percentage) AS average_score, MAX(score_percentage) AS best_score FROM quiz_attempts WHERE user_id = ? AND status = 'completed'",
+            (uid,),
             one=True,
         )
         stats["average_quiz_score"] = round(quiz_row["average_score"] or 0, 1)
@@ -87,10 +180,11 @@ def create_app():
                 SELECT t.*, s.name AS subject_name, s.code AS subject_code
                 FROM academic_tasks t
                 LEFT JOIN subjects s ON s.id = t.subject_id
-                WHERE t.is_completed = 0
+                WHERE t.is_completed = 0 AND t.user_id = ?
                 ORDER BY t.due_date ASC, CASE t.priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END
                 LIMIT 6
-                """
+                """,
+                (uid,),
             )
         ]
 
@@ -101,11 +195,11 @@ def create_app():
                 SELECT ss.*, s.name AS subject_name, s.color AS subject_color
                 FROM study_sessions ss
                 LEFT JOIN subjects s ON s.id = ss.subject_id
-                WHERE ss.session_date = ?
+                WHERE ss.session_date = ? AND ss.user_id = ?
                 ORDER BY ss.start_time ASC
                 LIMIT 8
                 """,
-                (today,),
+                (today, uid),
             )
         ]
 
@@ -116,10 +210,11 @@ def create_app():
                 SELECT a.*, p.original_filename
                 FROM quiz_attempts a
                 JOIN pdf_documents p ON p.id = a.pdf_id
-                WHERE a.status = 'completed'
+                WHERE a.status = 'completed' AND a.user_id = ?
                 ORDER BY a.completed_at DESC
                 LIMIT 3
-                """
+                """,
+                (uid,),
             )
         ]
 
@@ -138,22 +233,26 @@ def create_app():
 
     @app.get("/subjects")
     def subjects_page():
+        uid = current_user_id()
         subjects = [
             dict(row)
             for row in query_db(
                 """
                 SELECT s.*,
-                       (SELECT COUNT(*) FROM academic_tasks t WHERE t.subject_id = s.id) AS task_count,
-                       (SELECT COUNT(*) FROM timetable_entries te WHERE te.subject_id = s.id) AS class_count
+                       (SELECT COUNT(*) FROM academic_tasks t WHERE t.subject_id = s.id AND t.user_id = s.user_id) AS task_count,
+                       (SELECT COUNT(*) FROM timetable_entries te WHERE te.subject_id = s.id AND te.user_id = s.user_id) AS class_count
                 FROM subjects s
-                ORDER BY s.name COLLATE NOCASE
-                """
+                WHERE s.user_id = ?
+                ORDER BY LOWER(s.name)
+                """,
+                (uid,),
             )
         ]
         return render_template("subjects.html", title="Subjects", subjects=subjects)
 
     @app.post("/subjects")
     def add_subject():
+        uid = current_user_id()
         name = clean_text(request.form.get("name"), 120)
         code = clean_text(request.form.get("code"), 30).upper()
         color = clean_text(request.form.get("color"), 20) or "#4f8cff"
@@ -161,14 +260,17 @@ def create_app():
             flash("Subject name is required.", "danger")
             return redirect(url_for("subjects_page"))
         try:
-            execute_db("INSERT INTO subjects (name, code, color) VALUES (?, ?, ?)", (name, code, color))
+            execute_db("INSERT INTO subjects (user_id, name, code, color) VALUES (?, ?, ?, ?)", (uid, name, code, color))
             flash("Subject added.", "success")
-        except sqlite3.IntegrityError:
+        except Exception as exc:
+            if not _is_duplicate_error(exc):
+                raise
             flash("A subject with that name and code already exists.", "warning")
         return redirect(url_for("subjects_page"))
 
     @app.post("/subjects/<int:subject_id>/edit")
     def edit_subject(subject_id):
+        uid = current_user_id()
         name = clean_text(request.form.get("name"), 120)
         code = clean_text(request.form.get("code"), 30).upper()
         color = clean_text(request.form.get("color"), 20) or "#4f8cff"
@@ -176,15 +278,18 @@ def create_app():
             flash("Subject name is required.", "danger")
             return redirect(url_for("subjects_page"))
         try:
-            execute_db("UPDATE subjects SET name = ?, code = ?, color = ? WHERE id = ?", (name, code, color, subject_id))
+            execute_db("UPDATE subjects SET name = ?, code = ?, color = ? WHERE id = ? AND user_id = ?", (name, code, color, subject_id, uid))
             flash("Subject updated.", "success")
-        except sqlite3.IntegrityError:
+        except Exception as exc:
+            if not _is_duplicate_error(exc):
+                raise
             flash("A subject with that name and code already exists.", "warning")
         return redirect(url_for("subjects_page"))
 
     @app.post("/subjects/<int:subject_id>/delete")
     def delete_subject(subject_id):
-        execute_db("DELETE FROM subjects WHERE id = ?", (subject_id,))
+        uid = current_user_id()
+        execute_db("DELETE FROM subjects WHERE id = ? AND user_id = ?", (subject_id, uid))
         flash("Subject deleted.", "success")
         return redirect(url_for("subjects_page"))
 
@@ -192,15 +297,18 @@ def create_app():
 
     @app.get("/timetable")
     def timetable_page():
-        subjects = [dict(row) for row in query_db("SELECT * FROM subjects ORDER BY name COLLATE NOCASE")]
+        uid = current_user_id()
+        subjects = [dict(row) for row in query_db("SELECT * FROM subjects WHERE user_id = ? ORDER BY LOWER(name)", (uid,))]
         week = [{"index": index, "name": DAY_NAMES[index], "entries": []} for index in range(7)]
         entries = query_db(
             """
             SELECT te.*, s.name AS subject_name, s.color AS subject_color
             FROM timetable_entries te
             JOIN subjects s ON s.id = te.subject_id
+            WHERE te.user_id = ?
             ORDER BY te.day_of_week, te.start_time
-            """
+            """,
+            (uid,),
         )
         for entry in entries:
             week[int(entry["day_of_week"])]["entries"].append(dict(entry))
@@ -218,7 +326,8 @@ def create_app():
 
     @app.post("/timetable/<int:entry_id>/delete")
     def delete_timetable_entry(entry_id):
-        execute_db("DELETE FROM timetable_entries WHERE id = ?", (entry_id,))
+        uid = current_user_id()
+        execute_db("DELETE FROM timetable_entries WHERE id = ? AND user_id = ?", (entry_id, uid))
         flash("Timetable entry deleted.", "success")
         return redirect(url_for("timetable_page"))
 
@@ -226,7 +335,8 @@ def create_app():
 
     @app.get("/tasks")
     def tasks_page():
-        subjects = [dict(row) for row in query_db("SELECT * FROM subjects ORDER BY name COLLATE NOCASE")]
+        uid = current_user_id()
+        subjects = [dict(row) for row in query_db("SELECT * FROM subjects WHERE user_id = ? ORDER BY LOWER(name)", (uid,))]
         tasks = [
             serialise_task(row)
             for row in query_db(
@@ -234,8 +344,10 @@ def create_app():
                 SELECT t.*, s.name AS subject_name, s.code AS subject_code
                 FROM academic_tasks t
                 LEFT JOIN subjects s ON s.id = t.subject_id
+                WHERE t.user_id = ?
                 ORDER BY t.is_completed ASC, t.due_date ASC
-                """
+                """,
+                (uid,),
             )
         ]
         return render_template("tasks.html", title="Tasks", subjects=subjects, tasks=tasks)
@@ -252,15 +364,17 @@ def create_app():
 
     @app.post("/tasks/<int:task_id>/delete")
     def delete_task(task_id):
-        execute_db("DELETE FROM academic_tasks WHERE id = ?", (task_id,))
+        uid = current_user_id()
+        execute_db("DELETE FROM academic_tasks WHERE id = ? AND user_id = ?", (task_id, uid))
         flash("Task deleted.", "success")
         return redirect(url_for("tasks_page"))
 
     @app.post("/tasks/<int:task_id>/toggle")
     def toggle_task(task_id):
+        uid = current_user_id()
         execute_db(
-            "UPDATE academic_tasks SET is_completed = CASE WHEN is_completed = 1 THEN 0 ELSE 1 END WHERE id = ?",
-            (task_id,),
+            "UPDATE academic_tasks SET is_completed = CASE WHEN is_completed = 1 THEN 0 ELSE 1 END WHERE id = ? AND user_id = ?",
+            (task_id, uid),
         )
         return redirect(url_for("tasks_page"))
 
@@ -268,8 +382,9 @@ def create_app():
 
     @app.get("/planner")
     def planner_page():
-        preferences = get_preferences()
-        latest_schedule = query_db("SELECT * FROM schedules ORDER BY id DESC LIMIT 1", one=True)
+        uid = current_user_id()
+        preferences = get_preferences(uid)
+        latest_schedule = query_db("SELECT * FROM schedules WHERE user_id = ? ORDER BY id DESC LIMIT 1", (uid,), one=True)
         schedule_sessions = []
         if latest_schedule:
             schedule_sessions = [
@@ -279,10 +394,10 @@ def create_app():
                     SELECT ss.*, s.name AS subject_name, s.color AS subject_color
                     FROM study_sessions ss
                     LEFT JOIN subjects s ON s.id = ss.subject_id
-                    WHERE ss.schedule_id = ?
+                    WHERE ss.schedule_id = ? AND ss.user_id = ?
                     ORDER BY ss.session_date ASC, ss.start_time ASC
                     """,
-                    (latest_schedule["id"],),
+                    (latest_schedule["id"], uid),
                 )
             ]
         return render_template(
@@ -295,13 +410,14 @@ def create_app():
 
     @app.post("/planner/generate")
     def generate_planner():
-        preferences = save_preferences(request.form)
+        uid = current_user_id()
+        preferences = save_preferences(request.form, uid)
         action = request.form.get("action", "generate")
         if action == "save":
             flash("Study preferences saved.", "success")
             return redirect(url_for("planner_page"))
 
-        subjects = [dict(row) for row in query_db("SELECT * FROM subjects ORDER BY name COLLATE NOCASE")]
+        subjects = [dict(row) for row in query_db("SELECT * FROM subjects WHERE user_id = ? ORDER BY LOWER(name)", (uid,))]
         tasks = [
             dict(row)
             for row in query_db(
@@ -309,22 +425,23 @@ def create_app():
                 SELECT t.*, s.name AS subject_name
                 FROM academic_tasks t
                 LEFT JOIN subjects s ON s.id = t.subject_id
-                WHERE t.is_completed = 0
+                WHERE t.is_completed = 0 AND t.user_id = ?
                 ORDER BY t.due_date ASC, CASE t.priority WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END
                 LIMIT 60
-                """
+                """,
+                (uid,),
             )
         ]
-        timetable_entries = [dict(row) for row in query_db("SELECT * FROM timetable_entries")]
+        timetable_entries = [dict(row) for row in query_db("SELECT * FROM timetable_entries WHERE user_id = ?", (uid,))]
         manual_sessions = [
             dict(row)
             for row in query_db(
                 """
                 SELECT * FROM study_sessions
-                WHERE source = 'manual' AND status != 'skipped' AND session_date >= ?
+                WHERE source = 'manual' AND status != 'skipped' AND session_date >= ? AND user_id = ?
                 ORDER BY session_date, start_time
                 """,
-                (date.today().isoformat(),),
+                (date.today().isoformat(), uid),
             )
         ]
 
@@ -342,27 +459,32 @@ def create_app():
         try:
             db = get_db()
             try:
-                cursor = db.execute(
-                    "INSERT INTO schedules (method, summary) VALUES (?, ?)",
-                    (plan["method"], plan["summary"]),
+                schedule_id = _insert_id(
+                    db,
+                    "INSERT INTO schedules (user_id, method, summary) VALUES (?, ?, ?)",
+                    (uid, plan["method"], plan["summary"]),
                 )
-                schedule_id = cursor.lastrowid
                 db.execute(
-                    """
-                    DELETE FROM study_sessions
-                    WHERE source = 'generated' AND session_date >= ? AND status IN ('planned', 'skipped')
-                    """,
-                    (date.today().isoformat(),),
+                    _sql(
+                        """
+                        DELETE FROM study_sessions
+                        WHERE source = 'generated' AND session_date >= ? AND status IN ('planned', 'skipped') AND user_id = ?
+                        """
+                    ),
+                    (date.today().isoformat(), uid),
                 )
                 for session in plan["sessions"]:
                     db.execute(
-                        """
-                        INSERT INTO study_sessions
-                        (schedule_id, subject_id, title, session_date, start_time, end_time,
-                         duration_minutes, status, source, reason)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
+                        _sql(
+                            """
+                            INSERT INTO study_sessions
+                            (user_id, schedule_id, subject_id, title, session_date, start_time, end_time,
+                             duration_minutes, status, source, reason)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """
+                        ),
                         (
+                            uid,
                             schedule_id,
                             session["subject_id"],
                             session["title"],
@@ -389,10 +511,11 @@ def create_app():
 
     @app.post("/planner/sessions/<int:session_id>/status")
     def update_session_status(session_id):
+        uid = current_user_id()
         status = request.form.get("status")
         if status not in SESSION_STATUSES:
             abort(400)
-        execute_db("UPDATE study_sessions SET status = ? WHERE id = ?", (status, session_id))
+        execute_db("UPDATE study_sessions SET status = ? WHERE id = ? AND user_id = ?", (status, session_id, uid))
         flash("Study session updated.", "success")
         return redirect(url_for("planner_page"))
 
@@ -400,24 +523,26 @@ def create_app():
 
     @app.get("/chatbot")
     def chatbot_page():
+        uid = current_user_id()
         messages = [
             dict(row)
-            for row in query_db("SELECT * FROM chat_messages ORDER BY id DESC LIMIT 100")[::-1]
+            for row in query_db("SELECT * FROM chat_messages WHERE user_id = ? ORDER BY id DESC LIMIT 100", (uid,))[::-1]
         ]
         return render_template("chatbot.html", title="AI Tutor", messages=messages)
 
     @app.post("/chatbot/message")
     def chatbot_message():
+        uid = current_user_id()
         payload = request.get_json(silent=True) or {}
         message = clean_text(payload.get("message"), 4000)
         if not message:
             return jsonify({"error": "Please enter a message."}), 400
 
-        execute_db("INSERT INTO chat_messages (role, content) VALUES ('user', ?)", (message,))
+        execute_db("INSERT INTO chat_messages (user_id, role, content) VALUES (?, 'user', ?)", (uid, message))
 
         history = [
             {"role": row["role"], "content": row["content"][:2000]}
-            for row in query_db("SELECT role, content FROM chat_messages ORDER BY id DESC LIMIT 12")[::-1]
+            for row in query_db("SELECT role, content FROM chat_messages WHERE user_id = ? ORDER BY id DESC LIMIT 12", (uid,))[::-1]
         ]
         system_prompt = (
             "You are StudyBuddy, a clear and encouraging university ICT tutor. "
@@ -430,19 +555,20 @@ def create_app():
         except ai_service.AIServiceError as exc:
             return jsonify({"error": str(exc)}), 503
 
-        execute_db("INSERT INTO chat_messages (role, content) VALUES ('assistant', ?)", (reply,))
+        execute_db("INSERT INTO chat_messages (user_id, role, content) VALUES (?, 'assistant', ?)", (uid, reply))
         return jsonify({"reply": reply})
 
     @app.post("/chatbot/clear")
     def clear_chat():
-        execute_db("DELETE FROM chat_messages")
+        uid = current_user_id()
+        execute_db("DELETE FROM chat_messages WHERE user_id = ?", (uid,))
         flash("Conversation cleared.", "success")
         return redirect(url_for("chatbot_page"))
 
     @app.get("/api/ai/status")
     def ai_status():
         if not current_app.config.get("GROQ_API_KEY"):
-            return jsonify({"configured": False, "ok": False, "message": "GROQ_API_KEY is not set in .env."})
+            return jsonify({"configured": False, "ok": False, "message": "GROQ_API_KEY is not set."})
         try:
             reply = ai_service.chat(
                 [{"role": "user", "content": "Reply with exactly: StudyBuddy OK"}],
@@ -463,7 +589,8 @@ def create_app():
 
     @app.get("/quiz")
     def quiz_page():
-        documents = [dict(row) for row in query_db("SELECT * FROM pdf_documents ORDER BY id DESC LIMIT 10")]
+        uid = current_user_id()
+        documents = [dict(row) for row in query_db("SELECT * FROM pdf_documents WHERE user_id = ? ORDER BY id DESC LIMIT 10", (uid,))]
         attempts = [
             dict(row)
             for row in query_db(
@@ -471,15 +598,18 @@ def create_app():
                 SELECT a.*, p.original_filename
                 FROM quiz_attempts a
                 JOIN pdf_documents p ON p.id = a.pdf_id
+                WHERE a.user_id = ?
                 ORDER BY a.id DESC
                 LIMIT 10
-                """
+                """,
+                (uid,),
             )
         ]
         return render_template("quiz.html", title="Quiz Generator", documents=documents, attempts=attempts)
 
     @app.post("/quiz/generate")
     def generate_quiz():
+        uid = current_user_id()
         upload = request.files.get("pdf")
         if not upload or not upload.filename:
             flash("Please choose a PDF file.", "danger")
@@ -509,33 +639,35 @@ def create_app():
 
             db = get_db()
             try:
-                cursor = db.execute(
+                pdf_id = _insert_id(
+                    db,
                     """
                     INSERT INTO pdf_documents
-                    (original_filename, stored_filename, file_size, extracted_text, text_length)
-                    VALUES (?, ?, ?, ?, ?)
+                    (user_id, original_filename, stored_filename, file_size, extracted_text, text_length)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
-                    (original_name, stored_name, file_size, extracted_text, len(extracted_text)),
+                    (uid, original_name, stored_name, file_size, extracted_text, len(extracted_text)),
                 )
-                pdf_id = cursor.lastrowid
 
-                cursor = db.execute(
+                attempt_id = _insert_id(
+                    db,
                     """
-                    INSERT INTO quiz_attempts (pdf_id, title, total_questions)
-                    VALUES (?, ?, ?)
+                    INSERT INTO quiz_attempts (user_id, pdf_id, title, total_questions)
+                    VALUES (?, ?, ?, ?)
                     """,
-                    (pdf_id, f"{Path(original_name).stem} Quiz", len(questions)),
+                    (uid, pdf_id, f"{Path(original_name).stem} Quiz", len(questions)),
                 )
-                attempt_id = cursor.lastrowid
 
                 for index, question in enumerate(questions, start=1):
                     db.execute(
-                        """
-                        INSERT INTO quiz_questions
-                        (attempt_id, question_number, question_text, options_json,
-                         correct_answer, explanation, difficulty)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """,
+                        _sql(
+                            """
+                            INSERT INTO quiz_questions
+                            (attempt_id, question_number, question_text, options_json,
+                             correct_answer, explanation, difficulty)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """
+                        ),
                         (
                             attempt_id,
                             index,
@@ -569,14 +701,15 @@ def create_app():
 
     @app.get("/quiz/attempt/<int:attempt_id>")
     def quiz_attempt(attempt_id):
+        uid = current_user_id()
         attempt = query_db(
             """
             SELECT a.*, p.original_filename, p.text_length
             FROM quiz_attempts a
             JOIN pdf_documents p ON p.id = a.pdf_id
-            WHERE a.id = ?
+            WHERE a.id = ? AND a.user_id = ?
             """,
-            (attempt_id,),
+            (attempt_id, uid),
             one=True,
         )
         if not attempt:
@@ -606,7 +739,8 @@ def create_app():
 
     @app.post("/quiz/attempt/<int:attempt_id>/submit")
     def submit_quiz(attempt_id):
-        attempt = query_db("SELECT * FROM quiz_attempts WHERE id = ?", (attempt_id,), one=True)
+        uid = current_user_id()
+        attempt = query_db("SELECT * FROM quiz_attempts WHERE id = ? AND user_id = ?", (attempt_id, uid), one=True)
         if not attempt:
             abort(404)
         if attempt["status"] == "completed":
@@ -634,9 +768,9 @@ def create_app():
             UPDATE quiz_attempts
             SET correct_count = ?, score_percentage = ?, user_answers_json = ?,
                 status = 'completed', completed_at = ?
-            WHERE id = ?
+            WHERE id = ? AND user_id = ?
             """,
-            (correct_count, percentage, json.dumps(answers), datetime.now().isoformat(timespec="seconds"), attempt_id),
+            (correct_count, percentage, json.dumps(answers), datetime.now().isoformat(timespec="seconds"), attempt_id, uid),
         )
         flash(f"Quiz submitted! You scored {correct_count}/{total} ({percentage}%).", "success")
         return redirect(url_for("quiz_attempt", attempt_id=attempt_id))
@@ -645,6 +779,7 @@ def create_app():
 
     @app.get("/progress")
     def progress_page():
+        uid = current_user_id()
         today = date.today().isoformat()
         task_rows = query_db(
             """
@@ -652,8 +787,10 @@ def create_app():
                    SUM(CASE WHEN is_completed = 1 THEN 1 ELSE 0 END) AS completed,
                    COUNT(*) AS total
             FROM academic_tasks
+            WHERE user_id = ?
             GROUP BY task_type
-            """
+            """,
+            (uid,),
         )
         task_type_stats = {row["task_type"]: dict(row) for row in task_rows}
 
@@ -665,8 +802,9 @@ def create_app():
                    SUM(correct_count) AS correct_answers,
                    SUM(total_questions) AS total_questions
             FROM quiz_attempts
-            WHERE status = 'completed'
+            WHERE user_id = ? AND status = 'completed'
             """,
+            (uid,),
             one=True,
         )
 
@@ -676,7 +814,9 @@ def create_app():
                    SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_sessions,
                    COALESCE(SUM(CASE WHEN status = 'completed' THEN duration_minutes ELSE 0 END), 0) AS completed_minutes
             FROM study_sessions
+            WHERE user_id = ?
             """,
+            (uid,),
             one=True,
         )
 
@@ -687,11 +827,11 @@ def create_app():
                 SELECT t.*, s.name AS subject_name
                 FROM academic_tasks t
                 LEFT JOIN subjects s ON s.id = t.subject_id
-                WHERE t.is_completed = 0 AND t.task_type IN ('midterm', 'final') AND t.due_date >= ?
+                WHERE t.is_completed = 0 AND t.user_id = ? AND t.task_type IN ('midterm', 'final') AND t.due_date >= ?
                 ORDER BY t.due_date ASC
                 LIMIT 8
                 """,
-                (today,),
+                (uid, today),
             )
         ]
 
@@ -702,10 +842,11 @@ def create_app():
                 SELECT a.*, p.original_filename
                 FROM quiz_attempts a
                 JOIN pdf_documents p ON p.id = a.pdf_id
-                WHERE a.status = 'completed'
+                WHERE a.status = 'completed' AND a.user_id = ?
                 ORDER BY a.completed_at DESC
                 LIMIT 8
-                """
+                """,
+                (uid,),
             )
         ]
 
@@ -727,18 +868,26 @@ def create_app():
 
 def scalar(query, args=()):
     row = query_db(query, args, one=True)
-    return row[0] if row else 0
+    if not row:
+        return 0
+    if isinstance(row, dict):
+        return next(iter(row.values()))
+    return row[0]
 
 
-def get_preferences():
-    row = query_db("SELECT * FROM preferences WHERE id = 1", one=True)
+def current_user_id():
+    return session.get("user_id")
+
+
+def get_preferences(user_id):
+    row = query_db("SELECT * FROM preferences WHERE user_id = ?", (user_id,), one=True)
     if row:
         return dict(row)
-    execute_db("INSERT INTO preferences (id) VALUES (1)")
-    return dict(query_db("SELECT * FROM preferences WHERE id = 1", one=True))
+    execute_db("INSERT INTO preferences (user_id) VALUES (?)", (user_id,))
+    return dict(query_db("SELECT * FROM preferences WHERE user_id = ?", (user_id,), one=True))
 
 
-def save_preferences(form):
+def save_preferences(form, user_id):
     student_name = clean_text(form.get("student_name"), 80) or "Student"
     try:
         study_hours = float(form.get("study_hours_per_day", 2))
@@ -764,10 +913,10 @@ def save_preferences(form):
     execute_db(
         """
         INSERT INTO preferences
-        (id, student_name, study_hours_per_day, preferred_days, session_duration,
+        (user_id, student_name, study_hours_per_day, preferred_days, session_duration,
          break_duration, additional_preferences, updated_at)
-        VALUES (1, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (user_id) DO UPDATE SET
             student_name = excluded.student_name,
             study_hours_per_day = excluded.study_hours_per_day,
             preferred_days = excluded.preferred_days,
@@ -777,6 +926,7 @@ def save_preferences(form):
             updated_at = excluded.updated_at
         """,
         (
+            user_id,
             student_name,
             study_hours,
             preferred_days,
@@ -786,17 +936,18 @@ def save_preferences(form):
             datetime.now().isoformat(timespec="seconds"),
         ),
     )
-    return get_preferences()
+    return get_preferences(user_id)
 
 
 def save_timetable_entry(entry_id):
+    uid = current_user_id()
     subject_id = parse_int(request.form.get("subject_id"))
     day = parse_int(request.form.get("day_of_week"))
     start_time = clean_text(request.form.get("start_time"), 5)
     end_time = clean_text(request.form.get("end_time"), 5)
     location = clean_text(request.form.get("location"), 120)
 
-    if not subject_id or query_db("SELECT id FROM subjects WHERE id = ?", (subject_id,), one=True) is None:
+    if not subject_id or query_db("SELECT id FROM subjects WHERE id = ? AND user_id = ?", (subject_id, uid), one=True) is None:
         flash("Please choose a valid subject.", "danger")
         return
     if day is None or not 0 <= day <= 6:
@@ -806,25 +957,28 @@ def save_timetable_entry(entry_id):
         flash("Please enter a valid start and end time.", "danger")
         return
 
-    values = (subject_id, day, start_time, end_time, location)
+    values = (uid, subject_id, day, start_time, end_time, location)
     try:
         if entry_id:
             execute_db(
-                "UPDATE timetable_entries SET subject_id = ?, day_of_week = ?, start_time = ?, end_time = ?, location = ? WHERE id = ?",
-                (*values, entry_id),
+                "UPDATE timetable_entries SET subject_id = ?, day_of_week = ?, start_time = ?, end_time = ?, location = ? WHERE id = ? AND user_id = ?",
+                (subject_id, day, start_time, end_time, location, entry_id, uid),
             )
             flash("Timetable entry updated.", "success")
         else:
             execute_db(
-                "INSERT INTO timetable_entries (subject_id, day_of_week, start_time, end_time, location) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO timetable_entries (user_id, subject_id, day_of_week, start_time, end_time, location) VALUES (?, ?, ?, ?, ?, ?)",
                 values,
             )
             flash("Timetable entry added.", "success")
-    except sqlite3.IntegrityError:
+    except Exception as exc:
+        if not _is_duplicate_error(exc):
+            raise
         flash("That timetable slot already exists for this subject.", "warning")
 
 
 def save_task(task_id):
+    uid = current_user_id()
     title = clean_text(request.form.get("title"), 160)
     subject_id = parse_int(request.form.get("subject_id"))
     task_type = clean_text(request.form.get("task_type"), 20)
@@ -843,7 +997,7 @@ def save_task(task_id):
     if not valid_date(due_date):
         flash("Please enter a valid due date.", "danger")
         return
-    if subject_id and query_db("SELECT id FROM subjects WHERE id = ?", (subject_id,), one=True) is None:
+    if subject_id and query_db("SELECT id FROM subjects WHERE id = ? AND user_id = ?", (subject_id, uid), one=True) is None:
         subject_id = None
 
     values = (title, subject_id, task_type, description, due_date, priority)
@@ -852,18 +1006,18 @@ def save_task(task_id):
             """
             UPDATE academic_tasks
             SET title = ?, subject_id = ?, task_type = ?, description = ?, due_date = ?, priority = ?
-            WHERE id = ?
+            WHERE id = ? AND user_id = ?
             """,
-            (*values, task_id),
+            (*values, task_id, uid),
         )
         flash("Task updated.", "success")
     else:
         execute_db(
             """
-            INSERT INTO academic_tasks (title, subject_id, task_type, description, due_date, priority)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO academic_tasks (user_id, title, subject_id, task_type, description, due_date, priority)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            values,
+            (uid, *values),
         )
         flash("Task added.", "success")
 
@@ -883,6 +1037,26 @@ def serialise_task(row):
 
 def clean_text(value, max_length):
     return " ".join(str(value or "").split())[:max_length]
+
+
+def _sql(query):
+    if current_app.config.get("DATABASE_URL"):
+        return query.replace("?", "%s")
+    return query
+
+
+def _insert_id(db, query, params):
+    if current_app.config.get("DATABASE_URL"):
+        cursor = db.execute(_sql(f"{query} RETURNING id"), tuple(params))
+        row = cursor.fetchone()
+        return row["id"] if row else None
+    cursor = db.execute(query, tuple(params))
+    return cursor.lastrowid
+
+
+def _is_duplicate_error(exc):
+    message = str(exc).lower()
+    return isinstance(exc, sqlite3.IntegrityError) or "unique" in message or "duplicate" in message
 
 
 def parse_int(value):
@@ -906,6 +1080,12 @@ def valid_time(value):
         return True
     except (TypeError, ValueError):
         return False
+
+
+def _safe_next(value):
+    if value and value.startswith("/") and not value.startswith("//"):
+        return value
+    return url_for("dashboard")
 
 
 app = create_app()

@@ -37,8 +37,11 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div class="small text-secondary">Semester assistant</div>
+        <div class="small text-secondary">{{ session.get('display_name') or session.get('username') or 'Student' }}</div>
         <div class="small">ICT Lab Project</div>
+        <form method="post" action="{{ url_for('logout') }}" class="mt-2">
+          <button class="btn btn-sm btn-outline-light" type="submit"><i class="bi bi-box-arrow-right"></i> Log out</button>
+        </form>
       </div>
     </aside>
 
@@ -64,6 +67,12 @@
               <i class="bi {{ icon }}"></i><span>{{ label }}</span>
             </a>
           {% endfor %}
+          <div class="border-top border-secondary mt-3 pt-3">
+            <div class="small text-secondary px-1">{{ session.get('display_name') or session.get('username') or 'Student' }}</div>
+            <form method="post" action="{{ url_for('logout') }}">
+              <button class="btn btn-sm btn-outline-light w-100" type="submit"><i class="bi bi-box-arrow-right"></i> Log out</button>
+            </form>
+          </div>
         </div>
       </div>
 

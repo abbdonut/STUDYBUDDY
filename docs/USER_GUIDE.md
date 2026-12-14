@@ -182,3 +182,7 @@ The page shows:
 - Recent quiz results.
 
 All statistics are calculated from stored database records.
+
+## Signing in
+
+StudyBuddy now requires an account. Open the app, click **Log in** (or **Create account** on the login page). Your subjects, timetable, tasks, planner sessions, chat history, PDFs and quiz attempts are private to your account. Use the **Log out** button in the top menu when finished.
