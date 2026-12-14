@@ -116,7 +116,7 @@ def _ensure_admin_user(connection):
     display_name = "Admin"
     connection.execute(
         "INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)",
-        (username, display_name, generate_password_hash(password)),
+        (username, display_name, generate_password_hash(password, method="scrypt")),
     )
     return connection.execute("SELECT last_insert_rowid()").fetchone()[0]
 

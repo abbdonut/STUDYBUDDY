@@ -99,7 +99,7 @@ def create_app():
 
         user_id = execute_db(
             "INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)",
-            (username, display_name or username, generate_password_hash(password)),
+            (username, display_name or username, generate_password_hash(password, method="scrypt")),
             returning=True,
         )
         session.clear()
